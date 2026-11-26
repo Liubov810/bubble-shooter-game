@@ -97,6 +97,7 @@ jobs:
             const rootListing = fs.readdirSync(ws).join(", ");
             const file = path.join(ws, "smoke-report", "results.json");
             const summaries = [];
+            const errFile = path.join(ws, "smoke-error.txt");
             if (fs.existsSync(file)) {
               const data = JSON.parse(fs.readFileSync(file, "utf8"));
               for (const suite of data.suites) {
@@ -112,13 +113,15 @@ jobs:
                   }
                 }
               }
-              if (summaries.length === 0) {
-                summaries.push({ title: "smoke diagnostics", msg: "results.json present, no failures recorded" });
-              }
-            } else {
+            }
+            if (fs.existsSync(errFile)) {
+              const raw = fs.readFileSync(errFile, "utf8").trim();
+              if (raw) summaries.push({ title: "smoke-error.txt", msg: raw });
+            }
+            if (summaries.length === 0) {
               summaries.push({
                 title: "smoke diagnostics",
-                msg: `results.json not found.\nRoot contains: ${rootListing}\nIs smoke-report dir present: ${fs.existsSync(path.join(ws, "smoke-report"))}`,
+                msg: `No failure details captured.\nresults.json present: ${fs.existsSync(file)}\nsmoke-error.txt present: ${fs.existsSync(errFile)}\nRoot contains: ${rootListing}\nsmoke-report dir present: ${fs.existsSync(path.join(ws, "smoke-report"))}`,
               });
             }
             for (const s of summaries) {

@@ -1,4 +1,14 @@
 import { expect, test } from "@playwright/test";
+import * as fs from "fs";
+
+// On failure, write the actual error to a file so the deploy workflow can
+// surface it as a GitHub annotation (job logs are not always accessible).
+test.afterEach(async ({}, testInfo) => {
+  if (testInfo.status === "failed") {
+    const msg = testInfo.error?.message || "unknown error";
+    fs.writeFileSync("smoke-error.txt", `[${testInfo.title}] ${msg}\n`, { flag: "a" });
+  }
+});
 
 /**
  * Post-deployment smoke tests for the live GitHub Pages build.
