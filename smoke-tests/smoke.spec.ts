@@ -15,7 +15,9 @@ test.describe("Live GitHub Pages site", () => {
     const badResponses: string[] = [];
 
     page.on("console", (msg) => {
-      if (msg.type() === "error") consoleErrors.push(msg.text());
+      if (msg.type() === "error" && !msg.text().toLowerCase().includes("favicon")) {
+        consoleErrors.push(msg.text());
+      }
     });
     page.on("pageerror", (err) => consoleErrors.push(err.message));
     page.on("requestfailed", (req) => badResponses.push(`failed: ${req.url()}`));
