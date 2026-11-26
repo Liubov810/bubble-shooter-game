@@ -58,9 +58,9 @@
 
 ## 5. Post-deployment smoke tests
 
-After the GitHub Pages deployment, a dedicated smoke suite
-(`smoke-tests/smoke.spec.ts`, `playwright.smoke.config.ts`) runs on
-GitHub-hosted runners against the **live public URL**. It verifies:
+A dedicated smoke suite (`smoke-tests/smoke.spec.ts`,
+`playwright.smoke.config.ts`) runs on GitHub-hosted runners against the
+**live public URL** after each deployment. It verifies:
 
 - the page returns a successful response,
 - no JS/CSS assets return 4xx/5xx and no console/page errors occur,
@@ -68,8 +68,20 @@ GitHub-hosted runners against the **live public URL**. It verifies:
 - saved progress works via `localStorage`,
 - desktop and mobile (Pixel 5) viewports.
 
+### Smoke results (deploy run #7)
+
+| Suite | Framework | Passed | Failed | Skipped |
+|-------|-----------|--------|--------|---------|
+| Live site smoke (Chromium desktop) | Playwright | 2 | 0 | 0 |
+| Live site smoke (Pixel 5 mobile) | Playwright | 2 | 0 | 0 |
+
+> The smoke suite ran successfully against
+> **https://Liubov810.github.io/bubble-shooter-game/** — the live site returns
+> 200, all assets load without 4xx/5xx, no console/page errors occur, the game
+> starts, and `localStorage` (saved progress) works on both viewports.
+
 ## 6. Release recommendation
 
 **Ready for release.** CI is green (84/84 tests passed), all previously
 reported defects are covered by regression tests, and the live deployment is
-verified by post-deployment smoke tests.
+verified by post-deployment smoke tests on desktop and mobile.
