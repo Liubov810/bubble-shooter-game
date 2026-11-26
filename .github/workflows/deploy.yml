@@ -92,35 +92,45 @@ jobs:
         with:
           script: |
             const fs = require("fs");
-            const file = "smoke-report/results.json";
-            if (!fs.existsSync(file)) {
-              console.log("no smoke-report/results.json found");
-              return;
-            }
-            const data = JSON.parse(fs.readFileSync(file, "utf8"));
-            for (const suite of data.suites) {
-              for (const spec of suite.specs) {
-                for (const test of spec.tests) {
-                  if (test.status === "failed") {
-                    const err = test.errors && test.errors[0];
-                    const msg = err
-                      ? (err.message || (err.error && err.error.message) || "unknown error")
-                      : "unknown error";
-                    await github.rest.checks.create({
-                      owner: context.repo.owner,
-                      repo: context.repo.repo,
-                      name: "smoke-test-failure",
-                      head_sha: context.sha,
-                      status: "completed",
-                      conclusion: "failure",
-                      output: {
-                        title: spec.title,
-                        summary: msg.slice(0, 3000),
-                      },
-                    });
+            const path = require("path");
+            const ws = process.env.GITHUB_WORKSPACE || ".";
+            const rootListing = fs.readdirSync(ws).join(", ");
+            const file = path.join(ws, "smoke-report", "results.json");
+            const summaries = [];
+            if (fs.existsSync(file)) {
+              const data = JSON.parse(fs.readFileSync(file, "utf8"));
+              for (const suite of data.suites) {
+                for (const spec of suite.specs) {
+                  for (const test of spec.tests) {
+                    if (test.status === "failed") {
+                      const err = test.errors && test.errors[0];
+                      const msg = err
+                        ? (err.message || (err.error && err.error.message) || "unknown error")
+                        : "unknown error";
+                      summaries.push({ title: spec.title, msg });
+                    }
                   }
                 }
               }
+              if (summaries.length === 0) {
+                summaries.push({ title: "smoke diagnostics", msg: "results.json present, no failures recorded" });
+              }
+            } else {
+              summaries.push({
+                title: "smoke diagnostics",
+                msg: `results.json not found.\nRoot contains: ${rootListing}\nIs smoke-report dir present: ${fs.existsSync(path.join(ws, "smoke-report"))}`,
+              });
+            }
+            for (const s of summaries) {
+              await github.rest.checks.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: "smoke-test-failure",
+                head_sha: context.sha,
+                status: "completed",
+                conclusion: "failure",
+                output: { title: s.title, summary: s.msg.slice(0, 3000) },
+              });
             }
 
       - name: Upload smoke test report
