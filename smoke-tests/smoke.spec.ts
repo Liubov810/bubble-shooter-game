@@ -38,7 +38,10 @@ test.describe("Live GitHub Pages site", () => {
       }
     });
 
-    const response = await page.goto("/", { waitUntil: "networkidle" });
+    // Use an empty path so it resolves against the baseURL (which already
+    // includes the /bubble-shooter-game/ project path). "/" would resolve to
+    // the bare domain root instead of the deployed site.
+    const response = await page.goto("", { waitUntil: "networkidle" });
     expect(response?.ok()).toBe(true);
 
     // Game shell renders.
@@ -52,7 +55,7 @@ test.describe("Live GitHub Pages site", () => {
   });
 
   test("game starts and saved progress works via localStorage", async ({ page }) => {
-    await page.goto("/", { waitUntil: "networkidle" });
+    await page.goto("", { waitUntil: "networkidle" });
 
     // Start the game from the main menu.
     await expect(page.locator("#overlay-menu")).toBeVisible();
