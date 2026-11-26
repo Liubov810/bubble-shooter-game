@@ -11,6 +11,7 @@ export default defineConfig({
   retries: 1,
   reporter: [
     ["list"],
+    ["json", { outputFile: "smoke-report/results.json" }],
     ["html", { outputFolder: "smoke-report", open: "never" }],
   ],
   use: {

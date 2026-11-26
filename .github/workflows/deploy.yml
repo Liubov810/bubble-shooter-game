@@ -10,10 +10,12 @@ on:
   workflow_dispatch:
 
 # Least-privilege permissions: read repo contents, write Pages, mint OIDC token.
+# `checks: write` lets the smoke job publish failure annotations for diagnosis.
 permissions:
   contents: read
   pages: write
   id-token: write
+  checks: write
 
 concurrency:
   group: pages
@@ -83,6 +85,43 @@ jobs:
         run: npx playwright test --config=playwright.smoke.config.ts
         env:
           CI: "true"
+
+      - name: Publish smoke failure annotations
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const file = "smoke-report/results.json";
+            if (!fs.existsSync(file)) {
+              console.log("no smoke-report/results.json found");
+              return;
+            }
+            const data = JSON.parse(fs.readFileSync(file, "utf8"));
+            for (const suite of data.suites) {
+              for (const spec of suite.specs) {
+                for (const test of spec.tests) {
+                  if (test.status === "failed") {
+                    const err = test.errors && test.errors[0];
+                    const msg = err
+                      ? (err.message || (err.error && err.error.message) || "unknown error")
+                      : "unknown error";
+                    await github.rest.checks.create({
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      name: "smoke-test-failure",
+                      head_sha: context.sha,
+                      status: "completed",
+                      conclusion: "failure",
+                      output: {
+                        title: spec.title,
+                        summary: msg.slice(0, 3000),
+                      },
+                    });
+                  }
+                }
+              }
+            }
 
       - name: Upload smoke test report
         if: always()
