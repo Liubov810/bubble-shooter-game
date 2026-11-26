@@ -9,7 +9,15 @@ import {
   SPEED_INTERVAL,
   SPEED_STEP,
 } from "./config";
-import { Grid, gridKey, rowColCount } from "./grid";
+import {
+  Grid,
+  gridKey,
+  rowColCount,
+  SPECIAL_BOMB,
+  SPECIAL_FIRE,
+  SPECIAL_FREEZE,
+  SPECIAL_RAINBOW,
+} from "./grid";
 
 export interface LevelConfig {
   level: number;
@@ -21,6 +29,7 @@ export interface LevelConfig {
   maxSpeed: number;
   density: number; // fill probability for the seeded generator
   targetTime: number; // target idle survival seconds (used to derive speed)
+  specialChance: number; // probability a queued bubble is a special bonus
 }
 
 /** Distance the lowest starting bubble can travel before reaching the danger line. */
@@ -47,37 +56,44 @@ export function getLevelConfig(level: number): LevelConfig {
   let rows: number;
   let density: number;
   let targetTime: number;
+  let specialChance: number;
 
   if (n === 1) {
     colors = 3;
     rows = 4;
     density = 1;
     targetTime = 0; // stationary tutorial
+    specialChance = 0;
   } else if (n <= 3) {
     colors = 4;
     rows = 5;
     density = 1;
     targetTime = n === 2 ? 300 : 240;
+    specialChance = 0;
   } else if (n <= 5) {
     colors = 4 + (n - 4);
     rows = 5;
     density = 0.97;
     targetTime = 180;
+    specialChance = 0.12;
   } else if (n <= 10) {
     colors = 5;
     rows = 6;
     density = 0.95;
     targetTime = 120;
+    specialChance = 0.2;
   } else if (n <= 15) {
     colors = 6;
     rows = n >= 13 ? 7 : 6;
     density = 0.9;
     targetTime = 90;
+    specialChance = 0.3;
   } else {
     colors = n >= 17 ? 7 : 6;
     rows = n >= 20 ? 8 : 7;
     density = 0.85;
     targetTime = 60;
+    specialChance = 0.4;
   }
 
   const initialSpeed = n === 1 ? 0 : survivalDistance(rows) / targetTime;
@@ -92,7 +108,18 @@ export function getLevelConfig(level: number): LevelConfig {
     maxSpeed: initialSpeed * SPEED_CAP_FACTOR,
     density,
     targetTime,
+    specialChance,
   };
+}
+
+/** Roll a special bubble token, or null if the roll fails. Higher tiers unlock rarer types. */
+export function rollSpecial(cfg: LevelConfig): string | null {
+  if (Math.random() >= cfg.specialChance) return null;
+  const pool: string[] = [SPECIAL_RAINBOW, SPECIAL_FREEZE];
+  if (cfg.level >= 6) pool.push(SPECIAL_BOMB);
+  if (cfg.level >= 11) pool.push(SPECIAL_FIRE);
+  // Rainbow/freeze are a bit more common.
+  return pool[Math.floor(Math.random() * pool.length)] ?? null;
 }
 
 /** Build the initial bubble arrangement for a level (deterministic per level). */

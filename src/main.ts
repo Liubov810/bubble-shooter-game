@@ -7,12 +7,26 @@ import {
   drawBackground,
   drawDangerLine,
   drawEffects,
+  drawFloatTexts,
   drawGrid,
   drawOverlay,
+  drawParticles,
   drawProjectile,
   drawShooter,
   drawTrajectory,
+  drawTransition,
 } from "./render";
+import {
+  isMusicEnabled,
+  isSoundEnabled,
+  playGameOver,
+  playVictory,
+  setMusicEnabled,
+  setSoundEnabled,
+  startMusic,
+  stopMusic,
+} from "./audio";
+import { installTestApi, isTestMode } from "./testApi";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#game-canvas")!;
 const ctx = canvas.getContext("2d")!;
@@ -65,6 +79,8 @@ function buildLevelGrid(): void {
       btn.addEventListener("click", () => startPlaying(i));
     }
     const stars = progress.stars[i] ?? 0;
+    if (stars > 0) btn.classList.add("completed");
+    if (i === selectedLevel) btn.classList.add("current");
     const span = document.createElement("span");
     span.className = "cell-stars";
     span.textContent = stars > 0 ? "★".repeat(stars) + "☆".repeat(3 - stars) : "—";
@@ -74,6 +90,7 @@ function buildLevelGrid(): void {
 }
 
 function startPlaying(level: number): void {
+  startMusic();
   game.startLevel(level, progress.scores[level] ?? 0);
   selectedLevel = level;
   hideOverlays();
@@ -114,6 +131,9 @@ function handleCompletion(): void {
   completeTime.textContent = `${time}s`;
   nextBtn.hidden = level >= MAX_LEVEL;
 
+  game.spawnVictoryConfetti();
+  playVictory();
+
   hideOverlays();
   completeOverlay.classList.remove("hidden");
 }
@@ -131,11 +151,22 @@ document.getElementById("btn-menu-complete")!.addEventListener("click", showMenu
 document.getElementById("btn-retry")!.addEventListener("click", () => startPlaying(game.level));
 document.getElementById("btn-menu-over")!.addEventListener("click", showMenu);
 
-let soundOn = true;
+const musicBtn = document.getElementById("btn-music") as HTMLButtonElement;
+
 soundBtn.addEventListener("click", () => {
-  soundOn = !soundOn;
-  soundBtn.setAttribute("aria-pressed", String(soundOn));
-  soundBtn.textContent = soundOn ? "🔊 Sound" : "🔇 Muted";
+  const on = !isSoundEnabled();
+  setSoundEnabled(on);
+  soundBtn.setAttribute("aria-pressed", String(on));
+  soundBtn.textContent = on ? "🔊 Sound" : "🔇 Muted";
+});
+
+musicBtn.addEventListener("click", () => {
+  const on = !isMusicEnabled();
+  setMusicEnabled(on);
+  if (on) startMusic();
+  else stopMusic();
+  musicBtn.setAttribute("aria-pressed", String(on));
+  musicBtn.textContent = on ? "🎵 Music" : "🎵 Muted";
 });
 
 const fullscreenBtn = document.getElementById("btn-fullscreen") as HTMLButtonElement;
@@ -213,10 +244,15 @@ function frame(now: number): void {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
 
-  game.update(dt);
+  // In test mode the bridge drives the game with a controlled clock, so the
+  // autonomous update is disabled unless __AUTOPLAY__ is set back to true.
+  if ((window as unknown as { __AUTOPLAY__?: boolean }).__AUTOPLAY__ !== false) {
+    game.update(dt);
+  }
 
   if (game.phase !== prevPhase) {
     if (game.phase === "levelcomplete") handleCompletion();
+    else if (game.phase === "gameover") playGameOver();
     prevPhase = game.phase;
   }
 
@@ -224,20 +260,25 @@ function frame(now: number): void {
   drawDangerLine(ctx, game.dangerNear, now);
   drawGrid(ctx, game.grid, game.boardOffset, now);
   drawEffects(ctx, game.elapsed, game.pops, game.falls, game.impacts);
+  drawParticles(ctx, game.particles);
+  drawFloatTexts(ctx, game.elapsed, game.floatTexts);
   drawTrajectory(ctx, game.trajectory);
   if (game.projectile) {
-    drawProjectile(ctx, game.projectile, game.trail, game.currentColor);
+    drawProjectile(ctx, game.projectile, game.trail, game.currentColor, game.currentType);
   }
   drawShooter(
     ctx,
     now,
     game.currentColor,
     game.nextColor,
+    game.currentType,
+    game.nextType,
     game.aimAngle,
     game.recoilOffset,
     !game.projectile,
   );
   drawOverlay(ctx, game.phase);
+  drawTransition(ctx, game.fade);
 
   updateHUD();
   updateControls();
@@ -248,3 +289,7 @@ function frame(now: number): void {
 buildLevelGrid();
 showMenu();
 requestAnimationFrame(frame);
+
+if (isTestMode()) {
+  installTestApi({ game, getProgress: () => progress });
+}

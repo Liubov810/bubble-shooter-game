@@ -9,8 +9,8 @@ import {
   SHOOTER_X,
   SHOOTER_Y,
 } from "./config";
-import { cellCenter, Grid, parseKey } from "./grid";
-import type { FallEffect, ImpactEffect, Phase, Point, PopEffect } from "./game";
+import { BubbleType, cellCenter, decodeValue, Grid, parseKey } from "./grid";
+import type { FallEffect, FloatText, ImpactEffect, Particle, Phase, Point, PopEffect } from "./game";
 import type { Projectile } from "./physics";
 
 function clamp(value: number, min: number, max: number): number {
@@ -145,11 +145,97 @@ export function drawGrid(
 ): void {
   for (const key of grid.keys()) {
     const { row, col } = parseKey(key);
-    const color = grid.get(key)!;
+    const value = grid.get(key)!;
+    const { color, type } = decodeValue(value);
     const { x, y } = cellCenter(row, col, offset);
     const pulse = 1 + 0.03 * Math.sin(time * 0.002 + row * 0.7 + col * 0.5);
     drawGlossyBubble(ctx, x, y, BUBBLE_RADIUS * pulse, color);
+    if (type !== "normal") drawSpecialIcon(ctx, x, y, type, time);
   }
+}
+
+/** Draw a small icon inside a special bubble. */
+function drawSpecialIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  type: BubbleType,
+  time: number,
+): void {
+  ctx.save();
+  ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `bold ${BUBBLE_RADIUS * 0.95}px system-ui, sans-serif`;
+  const glyph =
+    type === "bomb" ? "💣" : type === "fire" ? "🔥" : type === "freeze" ? "❄️" : "🌈";
+  ctx.shadowColor = "rgba(0,0,0,0.4)";
+  ctx.shadowBlur = 4;
+  ctx.fillText(glyph, x, y + 1);
+  ctx.restore();
+  if (type === "freeze") {
+    // pulsing icy ring
+    const pulse = 0.6 + 0.4 * Math.abs(Math.sin(time * 0.006));
+    ctx.save();
+    ctx.strokeStyle = `rgba(160, 220, 255, ${pulse})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, BUBBLE_RADIUS + 3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/** Draw ambient particles (pops, sparks, confetti). */
+export function drawParticles(ctx: CanvasRenderingContext2D, particles: Particle[]): void {
+  for (const p of particles) {
+    const t = p.life / p.maxLife;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, t);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+/** Draw animated floating score / message texts. */
+export function drawFloatTexts(
+  ctx: CanvasRenderingContext2D,
+  elapsed: number,
+  texts: FloatText[],
+): void {
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const f of texts) {
+    const age = elapsed - f.born;
+    const t = age / f.life;
+    const y = f.y - t * 40;
+    const alpha = Math.max(0, 1 - t);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = f.big
+      ? "bold 34px system-ui, sans-serif"
+      : "bold 22px system-ui, sans-serif";
+    ctx.shadowColor = "rgba(0,0,0,0.5)";
+    ctx.shadowBlur = 6;
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, f.x, y);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** Draw a screen fade transition overlay (0 = transparent, 1 = opaque). */
+export function drawTransition(ctx: CanvasRenderingContext2D, fade: number): void {
+  if (fade <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, fade);
+  ctx.fillStyle = "#160b3a";
+  ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+  ctx.restore();
 }
 
 /** Draw the dotted aiming trajectory. */
@@ -173,12 +259,13 @@ export function drawProjectile(
   p: Projectile,
   trail: Point[],
   color: string,
+  type: BubbleType,
 ): void {
   ctx.save();
   for (let i = 0; i < trail.length; i++) {
     const t = trail[i];
     const tRatio = (i + 1) / trail.length;
-    ctx.globalAlpha = 0.3 * tRatio;
+    ctx.globalAlpha = type === "fire" ? 0.55 * tRatio : 0.3 * tRatio;
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(t.x, t.y, BUBBLE_RADIUS * (0.35 + 0.5 * tRatio), 0, Math.PI * 2);
@@ -186,6 +273,7 @@ export function drawProjectile(
   }
   ctx.restore();
   drawGlossyBubble(ctx, p.x, p.y, BUBBLE_RADIUS, color);
+  if (type !== "normal") drawSpecialIcon(ctx, p.x, p.y, type, performance.now());
 }
 
 /** Draw popping, falling and impact effects. */
@@ -321,6 +409,8 @@ export function drawShooter(
   time: number,
   currentColor: string,
   nextColor: string,
+  currentType: BubbleType,
+  nextType: BubbleType,
   aimAngle: number,
   recoilOffset: number,
   showBubble: boolean,
@@ -346,10 +436,13 @@ export function drawShooter(
   drawBase(ctx, x, y);
   if (showBubble) {
     drawGlossyBubble(ctx, x, y, BUBBLE_RADIUS, currentColor);
+    if (currentType !== "normal") drawSpecialIcon(ctx, x, y, currentType, time);
   }
 
   drawSideIndicator(ctx, "CURRENT", 58, GAME_HEIGHT - 40, currentColor, time);
+  if (currentType !== "normal") drawSpecialIcon(ctx, 58, GAME_HEIGHT - 40, currentType, time);
   drawSideIndicator(ctx, "NEXT", GAME_WIDTH - 58, GAME_HEIGHT - 40, nextColor, time);
+  if (nextType !== "normal") drawSpecialIcon(ctx, GAME_WIDTH - 58, GAME_HEIGHT - 40, nextType, time);
 }
 
 /** Draw a full-screen overlay for the paused phase. */

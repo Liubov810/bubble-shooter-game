@@ -87,6 +87,27 @@ describe("connected groups", () => {
   });
 });
 
+describe("special bubbles", () => {
+  it("treats a rainbow bubble as a wildcard", () => {
+    const grid = makeGrid([
+      [0, 0, "#ff0000"],
+      [0, 1, "sp:rainbow"],
+      [0, 2, "#ff0000"],
+    ]);
+    expect(findConnected(grid, 0, 1).size).toBe(3);
+  });
+
+  it("does not group non-rainbow specials by color", () => {
+    const grid = makeGrid([
+      [0, 0, "#ff0000"],
+      [0, 1, "sp:bomb"],
+      [0, 2, "#ff0000"],
+    ]);
+    expect(findConnected(grid, 0, 0).size).toBe(1);
+    expect(findConnected(grid, 0, 2).size).toBe(1);
+  });
+});
+
 describe("dangling bubbles", () => {
   it("marks clusters not connected to the top row", () => {
     const grid = makeGrid([

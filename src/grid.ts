@@ -1,7 +1,28 @@
 import { COLS, GRID_TOP, HEX_STEP, SPACING } from "./config";
 
-/** Grid cell -> bubble color. Key format: "row,col". */
+/** Grid cell -> bubble value. Key format: "row,col".
+ *  A normal bubble stores its hex color (e.g. "#ff5f6d").
+ *  A special bubble stores a token: "sp:rainbow" | "sp:bomb" | "sp:fire" | "sp:freeze". */
 export type Grid = Map<string, string>;
+
+export type BubbleType = "normal" | "rainbow" | "bomb" | "fire" | "freeze";
+
+export const SPECIAL_RAINBOW = "sp:rainbow";
+export const SPECIAL_BOMB = "sp:bomb";
+export const SPECIAL_FIRE = "sp:fire";
+export const SPECIAL_FREEZE = "sp:freeze";
+
+export function isColorValue(v: string): boolean {
+  return v.startsWith("#");
+}
+
+export function decodeValue(v: string): { color: string; type: BubbleType } {
+  if (v === SPECIAL_RAINBOW) return { color: "#ffffff", type: "rainbow" };
+  if (v === SPECIAL_BOMB) return { color: "#ff4d4d", type: "bomb" };
+  if (v === SPECIAL_FIRE) return { color: "#ff9d3c", type: "fire" };
+  if (v === SPECIAL_FREEZE) return { color: "#7fd4ff", type: "freeze" };
+  return { color: v, type: "normal" };
+}
 
 export function gridKey(row: number, col: number): string {
   return `${row},${col}`;
@@ -94,19 +115,41 @@ function dist2(x1: number, y1: number, x2: number, y2: number): number {
   return dx * dx + dy * dy;
 }
 
-/** Set of colors present on the board. */
+/** Set of normal colors present on the board. */
 export function colorsOnBoard(grid: Grid): Set<string> {
   const colors = new Set<string>();
-  for (const color of grid.values()) colors.add(color);
+  for (const v of grid.values()) if (isColorValue(v)) colors.add(v);
   return colors;
 }
 
-/** Connected group of same-colored bubbles containing (row, col). */
+/**
+ * Connected group of same-colored bubbles containing (row, col).
+ * Rainbow bubbles act as wildcards (match any color). Other special bubbles do
+ * not join color groups.
+ */
 export function findConnected(grid: Grid, row: number, col: number): Set<string> {
   const startKey = gridKey(row, col);
-  const color = grid.get(startKey);
+  const seed = grid.get(startKey);
   const result = new Set<string>();
-  if (color === undefined) return result;
+  if (seed === undefined) return result;
+
+  let target: string | null = null;
+  if (isColorValue(seed)) {
+    target = seed;
+  } else if (seed === SPECIAL_RAINBOW) {
+    for (const n of neighbors(row, col)) {
+      const v = grid.get(gridKey(n.row, n.col));
+      if (v !== undefined && isColorValue(v)) {
+        target = v;
+        break;
+      }
+    }
+  }
+
+  if (target === null) {
+    result.add(startKey);
+    return result;
+  }
 
   const queue: string[] = [startKey];
   result.add(startKey);
@@ -115,7 +158,10 @@ export function findConnected(grid: Grid, row: number, col: number): Set<string>
     const { row: r, col: c } = parseKey(key);
     for (const n of neighbors(r, c)) {
       const nk = gridKey(n.row, n.col);
-      if (!result.has(nk) && grid.get(nk) === color) {
+      if (result.has(nk)) continue;
+      const v = grid.get(nk);
+      const joins = v === SPECIAL_RAINBOW || (v !== undefined && isColorValue(v) && v === target);
+      if (joins) {
         result.add(nk);
         queue.push(nk);
       }

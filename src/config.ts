@@ -42,6 +42,14 @@ export const RECOIL_MAX_OFFSET = 8;
 export const SCORE_PER_MATCH = 10;
 export const SCORE_PER_FALL = 20;
 
+// ---- Special bubbles ----
+export const FREEZE_SECONDS = 5;
+export const FREEZE_BONUS = 50;
+export const BOMB_RADIUS = 95; // px blast radius
+export const COMBO_STEPS = [3, 5, 8, 12]; // combo counts that trigger a message
+export const COMBO_MESSAGES = ["Nice!", "Amazing!", "Perfect!", "Super Combo!"];
+export const FADE_SPEED = 2.5; // screen fade-in per second after starting a level
+
 export const BUBBLE_COLORS: readonly string[] = [
   "#ff5f6d",
   "#ffa14e",

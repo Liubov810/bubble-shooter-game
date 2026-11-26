@@ -1,9 +1,15 @@
 import {
+  BOMB_RADIUS,
   BUBBLE_RADIUS,
   BUBBLE_SPEED,
   COLS,
+  COMBO_MESSAGES,
+  COMBO_STEPS,
   DANGER_Y,
+  FADE_SPEED,
   FALL_DURATION,
+  FREEZE_BONUS,
+  FREEZE_SECONDS,
   GAME_HEIGHT,
   GAME_WIDTH,
   GRAVITY,
@@ -21,8 +27,10 @@ import {
   WARNING_MARGIN,
 } from "./config";
 import {
+  BubbleType,
   cellCenter,
   colorsOnBoard,
+  decodeValue,
   findConnected,
   findDangling,
   findSnapCell,
@@ -31,15 +39,38 @@ import {
   parseKey,
   worldToGrid,
 } from "./grid";
-import { buildInitialGrid, getLevelConfig, LevelConfig, levelColors } from "./levels";
+import { buildInitialGrid, getLevelConfig, LevelConfig, levelColors, rollSpecial } from "./levels";
 import { bounceWall, Projectile, stepProjectile } from "./physics";
 import { fallScore, matchScore } from "./scoring";
+import { playBounce, playCombo, playExplosion, playFreeze, playPop, playShot } from "./audio";
 
 export type Phase = "menu" | "playing" | "paused" | "gameover" | "levelcomplete";
 
 export interface Point {
   x: number;
   y: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+  gravity: number;
+}
+
+export interface FloatText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  born: number;
+  life: number;
+  big: boolean;
 }
 
 export interface PopEffect {
@@ -68,6 +99,12 @@ function randomFrom<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
+function dist2(x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x1 - x2;
+  const dy = y1 - y2;
+  return dx * dx + dy * dy;
+}
+
 export class Game {
   grid: Grid = new Map();
   phase: Phase = "menu";
@@ -76,34 +113,39 @@ export class Game {
   level = 1;
   levelConfig: LevelConfig = getLevelConfig(1);
 
-  currentColor: string = levelColors(this.levelConfig)[0];
-  nextColor: string = levelColors(this.levelConfig)[1] ?? this.currentColor;
+  currentValue: string = "#ff5f6d";
+  nextValue: string = "#ffa14e";
   aimAngle = -Math.PI / 2;
 
-  projectile: Projectile | null = null;
+  projectile: Projectile & { value: string; type: BubbleType } | null = null;
   trajectory: Point[] = [];
   trail: Point[] = [];
 
   pops: PopEffect[] = [];
   falls: FallEffect[] = [];
   impacts: ImpactEffect[] = [];
+  particles: Particle[] = [];
+  floatTexts: FloatText[] = [];
 
-  /** Seconds elapsed since the current level began (drives animations + speed). */
+  /** Seconds elapsed since the current level began. */
   elapsed = 0;
-  /** Seconds remaining of the recoil animation after a shot. */
   recoil = 0;
-  /** Continuous downward shift of the whole board (px). */
   boardOffset = 0;
-  /** True when the lowest bubble is close to the danger line. */
   dangerNear = false;
-  /** Level completion time (seconds), set when the level is cleared. */
   completionTime = 0;
+  combo = 0;
+  freezeTimer = 0;
+  fade = 1;
 
   private consecutiveMisses = 0;
   private flightTime = 0;
 
   get moving(): boolean {
     return this.levelConfig.initialSpeed > 0;
+  }
+
+  get boardActive(): boolean {
+    return this.moving && this.freezeTimer <= 0;
   }
 
   get currentSpeed(): number {
@@ -115,6 +157,19 @@ export class Game {
 
   get recoilOffset(): number {
     return (this.recoil / RECOIL_DURATION) * RECOIL_MAX_OFFSET;
+  }
+
+  get currentColor(): string {
+    return decodeValue(this.currentValue).color;
+  }
+  get currentType(): BubbleType {
+    return decodeValue(this.currentValue).type;
+  }
+  get nextColor(): string {
+    return decodeValue(this.nextValue).color;
+  }
+  get nextType(): BubbleType {
+    return decodeValue(this.nextValue).type;
   }
 
   startLevel(level: number, initialHighScore = 0): void {
@@ -131,16 +186,20 @@ export class Game {
     this.pops = [];
     this.falls = [];
     this.impacts = [];
+    this.particles = [];
+    this.floatTexts = [];
     this.elapsed = 0;
     this.recoil = 0;
     this.boardOffset = 0;
     this.dangerNear = false;
     this.completionTime = 0;
+    this.combo = 0;
+    this.freezeTimer = 0;
+    this.fade = 1;
     this.aimAngle = -Math.PI / 2;
 
-    const palette = levelColors(this.levelConfig);
-    this.currentColor = randomFrom(palette);
-    this.nextColor = randomFrom(palette);
+    this.currentValue = this.rollNextValue();
+    this.nextValue = this.rollNextValue();
     this.phase = "playing";
     this.recomputeTrajectory();
   }
@@ -164,15 +223,13 @@ export class Game {
   }
 
   swapBubbles(): void {
-    [this.currentColor, this.nextColor] = [this.nextColor, this.currentColor];
+    [this.currentValue, this.nextValue] = [this.nextValue, this.currentValue];
   }
 
   setAim(x: number, y: number): void {
     const dx = x - SHOOTER_X;
     const dy = y - (SHOOTER_Y - BUBBLE_RADIUS);
     const angle = Math.atan2(dy, dx);
-    // Keep the shot upward and away from the horizontal extremes so the
-    // projectile always rises (a perfectly horizontal shot would bounce forever).
     const minAim = -Math.PI + 0.2;
     const maxAim = -0.2;
     this.aimAngle = Math.max(minAim, Math.min(maxAim, angle));
@@ -187,11 +244,14 @@ export class Game {
       vx: Math.cos(this.aimAngle) * BUBBLE_SPEED,
       vy: Math.sin(this.aimAngle) * BUBBLE_SPEED,
       r: BUBBLE_RADIUS,
+      value: this.currentValue,
+      type: this.currentType,
     };
     this.flightTime = 0;
     this.trail = [];
     this.recoil = RECOIL_DURATION;
     this.trajectory = [];
+    playShot();
     return true;
   }
 
@@ -201,28 +261,73 @@ export class Game {
     this.elapsed += dt;
     this.advanceAnimations(dt);
 
-    if (this.moving) {
-      this.boardOffset += this.currentSpeed * dt;
-    }
+    if (this.freezeTimer > 0) this.freezeTimer = Math.max(0, this.freezeTimer - dt);
+    if (this.boardActive) this.boardOffset += this.currentSpeed * dt;
+    if (this.fade > 0) this.fade = Math.max(0, this.fade - dt * FADE_SPEED);
 
     if (this.projectile) {
-      stepProjectile(this.projectile, dt);
-      bounceWall(this.projectile);
-      this.flightTime += dt;
-
-      this.trail.push({ x: this.projectile.x, y: this.projectile.y });
-      if (this.trail.length > TRAIL_LENGTH) this.trail.shift();
-
-      if (this.flightTime > MAX_FLIGHT_SECONDS) {
-        this.snapProjectile();
-      } else if (this.shouldSnap(this.projectile)) {
-        this.snapProjectile();
+      if (this.projectile.type === "fire") {
+        this.updateFire(dt);
+      } else {
+        stepProjectile(this.projectile, dt);
+        if (bounceWall(this.projectile)) playBounce();
+        this.flightTime += dt;
+        this.trail.push({ x: this.projectile.x, y: this.projectile.y });
+        if (this.trail.length > TRAIL_LENGTH) this.trail.shift();
+        if (this.flightTime > MAX_FLIGHT_SECONDS) this.snapProjectile();
+        else if (this.shouldSnap(this.projectile)) this.snapProjectile();
       }
     } else {
       this.recomputeTrajectory();
     }
 
     this.checkDanger();
+  }
+
+  private updateFire(dt: number): void {
+    const p = this.projectile!;
+    stepProjectile(p, dt);
+    if (bounceWall(p)) playBounce();
+    this.flightTime += dt;
+    this.trail.push({ x: p.x, y: p.y });
+    if (this.trail.length > TRAIL_LENGTH) this.trail.shift();
+
+    let destroyed = 0;
+    for (const key of [...this.grid.keys()]) {
+      const { row, col } = parseKey(key);
+      const c = cellCenter(row, col, this.boardOffset);
+      if (dist2(c.x, c.y, p.x, p.y) < (2 * BUBBLE_RADIUS) ** 2) {
+        const v = this.grid.get(key)!;
+        this.pops.push({ x: c.x, y: c.y, color: decodeValue(v).color, born: this.elapsed });
+        this.spawnPopParticles(c.x, c.y, decodeValue(v).color, 5);
+        this.grid.delete(key);
+        destroyed++;
+      }
+    }
+    if (destroyed > 0) {
+      this.addScore(fallScore(destroyed));
+      this.combo++;
+      playExplosion();
+    }
+
+    if (p.y < -BUBBLE_RADIUS * 2 || this.flightTime > MAX_FLIGHT_SECONDS) {
+      this.projectile = null;
+      this.trail = [];
+      const dangling = findDangling(this.grid);
+      if (dangling.size > 0) {
+        for (const key of dangling) {
+          const { row: r, col: c } = parseKey(key);
+          const pos = cellCenter(r, c, this.boardOffset);
+          const v = this.grid.get(key)!;
+          this.falls.push({ x: pos.x, y: pos.y, vy: 40, color: decodeValue(v).color, born: this.elapsed });
+          this.grid.delete(key);
+        }
+        this.addScore(fallScore(dangling.size));
+      }
+      this.checkVictory();
+      this.refillBubbles();
+      this.recomputeTrajectory();
+    }
   }
 
   private advanceAnimations(dt: number): void {
@@ -235,73 +340,126 @@ export class Game {
     );
     this.pops = this.pops.filter((p) => this.elapsed - p.born < POP_DURATION);
     this.impacts = this.impacts.filter((i) => this.elapsed - i.born < IMPACT_DURATION);
+
+    for (const pt of this.particles) {
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += pt.gravity * dt;
+      pt.life -= dt;
+    }
+    this.particles = this.particles.filter((pt) => pt.life > 0);
+    this.floatTexts = this.floatTexts.filter((f) => this.elapsed - f.born < f.life);
+
     if (this.recoil > 0) this.recoil = Math.max(0, this.recoil - dt);
   }
 
   private shouldSnap(p: Projectile): boolean {
-    // Reached the top boundary (which descends with the board).
     if (p.y <= GRID_TOP + this.boardOffset) return true;
-
-    // Collides with an existing bubble.
     for (const key of this.grid.keys()) {
       const { row, col } = parseKey(key);
       const c = cellCenter(row, col, this.boardOffset);
-      const dx = c.x - p.x;
-      const dy = c.y - p.y;
-      if (dx * dx + dy * dy < (2 * BUBBLE_RADIUS) ** 2) return true;
+      if (dist2(c.x, c.y, p.x, p.y) < (2 * BUBBLE_RADIUS) ** 2) return true;
     }
     return false;
   }
 
   private snapProjectile(): void {
-    if (!this.projectile) return;
-    const { row, col } = worldToGrid(this.projectile.x, this.projectile.y, this.boardOffset);
-    const snap = findSnapCell(
-      this.grid,
-      row,
-      col,
-      this.projectile.x,
-      this.projectile.y,
-      this.boardOffset,
-    );
+    const p = this.projectile!;
+    const { row, col } = worldToGrid(p.x, p.y, this.boardOffset);
+    const snap = findSnapCell(this.grid, row, col, p.x, p.y, this.boardOffset);
     const { x, y } = cellCenter(snap.row, snap.col, this.boardOffset);
     this.impacts.push({ x, y, color: this.currentColor, born: this.elapsed });
-    this.grid.set(gridKey(snap.row, snap.col), this.currentColor);
+    this.grid.set(gridKey(snap.row, snap.col), p.value);
     this.projectile = null;
     this.trail = [];
-    this.resolvePlacement(snap.row, snap.col);
+    this.resolvePlacement(snap.row, snap.col, p.value);
     this.refillBubbles();
     this.recomputeTrajectory();
   }
 
-  private resolvePlacement(row: number, col: number): void {
-    const group = findConnected(this.grid, row, col);
-    const matched = group.size >= MIN_MATCH;
+  private resolvePlacement(row: number, col: number, value: string): void {
+    const type = decodeValue(value).type;
+    let cleared = false;
+    let points = 0;
+    let clearedCount = 0;
 
-    if (matched) {
-      for (const key of group) {
+    if (type === "bomb") {
+      const { x, y } = cellCenter(row, col, this.boardOffset);
+      for (const key of [...this.grid.keys()]) {
         const { row: r, col: c } = parseKey(key);
-        const { x, y } = cellCenter(r, c, this.boardOffset);
-        this.pops.push({ x, y, color: this.grid.get(key)!, born: this.elapsed });
-        this.grid.delete(key);
-      }
-      this.addScore(matchScore(group.size));
-
-      const dangling = findDangling(this.grid);
-      if (dangling.size > 0) {
-        for (const key of dangling) {
-          const { row: r, col: c } = parseKey(key);
-          const { x, y } = cellCenter(r, c, this.boardOffset);
-          this.falls.push({ x, y, vy: 40, color: this.grid.get(key)!, born: this.elapsed });
+        const pos = cellCenter(r, c, this.boardOffset);
+        if (dist2(pos.x, pos.y, x, y) <= BOMB_RADIUS ** 2) {
+          const v = this.grid.get(key)!;
+          this.pops.push({ x: pos.x, y: pos.y, color: decodeValue(v).color, born: this.elapsed });
+          this.spawnPopParticles(pos.x, pos.y, decodeValue(v).color, 6);
           this.grid.delete(key);
+          clearedCount++;
         }
-        this.addScore(fallScore(dangling.size));
+      }
+      cleared = clearedCount >= 1;
+      points = clearedCount * 10;
+      playExplosion();
+    } else if (type === "freeze") {
+      this.grid.delete(gridKey(row, col));
+      this.freezeTimer = FREEZE_SECONDS;
+      const { x, y } = cellCenter(row, col, this.boardOffset);
+      this.floatTexts.push({ x, y: y - 20, text: "FREEZE!", color: "#7fd4ff", born: this.elapsed, life: 1.4, big: true });
+      this.spawnFreezeParticles(x, y);
+      cleared = true;
+      points = FREEZE_BONUS;
+      playFreeze();
+    } else {
+      const group = findConnected(this.grid, row, col);
+      if (group.size >= MIN_MATCH) {
+        cleared = true;
+        for (const key of group) {
+          const { row: r, col: c } = parseKey(key);
+          const pos = cellCenter(r, c, this.boardOffset);
+          const v = this.grid.get(key)!;
+          this.pops.push({ x: pos.x, y: pos.y, color: decodeValue(v).color, born: this.elapsed });
+          this.spawnPopParticles(pos.x, pos.y, decodeValue(v).color, 6);
+          this.grid.delete(key);
+          clearedCount++;
+        }
+        points = matchScore(clearedCount);
+        playPop();
+
+        const dangling = findDangling(this.grid);
+        if (dangling.size > 0) {
+          for (const key of dangling) {
+            const { row: r, col: c } = parseKey(key);
+            const pos = cellCenter(r, c, this.boardOffset);
+            const v = this.grid.get(key)!;
+            this.falls.push({ x: pos.x, y: pos.y, vy: 40, color: decodeValue(v).color, born: this.elapsed });
+            this.grid.delete(key);
+            clearedCount++;
+          }
+          points += fallScore(dangling.size);
+        }
       }
     }
 
-    // The missed-shot row penalty only applies on stationary boards (Level 1).
+    if (cleared) {
+      this.combo++;
+      const mult = this.combo;
+      this.addScore(points * mult);
+      const pos = cellCenter(row, col, this.boardOffset);
+      this.floatTexts.push({
+        x: pos.x,
+        y: pos.y - BUBBLE_RADIUS - 6,
+        text: `+${points * mult}`,
+        color: "#ffffff",
+        born: this.elapsed,
+        life: 1.1,
+        big: false,
+      });
+      this.maybeComboMessage();
+    } else {
+      this.combo = 0;
+    }
+
     if (!this.moving) {
-      if (matched) {
+      if (cleared) {
         this.consecutiveMisses = 0;
       } else {
         this.consecutiveMisses++;
@@ -314,6 +472,16 @@ export class Game {
 
     this.checkVictory();
     this.checkDanger();
+  }
+
+  private maybeComboMessage(): void {
+    const idx = COMBO_STEPS.indexOf(this.combo);
+    if (idx < 0) return;
+    const msg = COMBO_MESSAGES[idx];
+    const y = GAME_HEIGHT * 0.36;
+    this.floatTexts.push({ x: SHOOTER_X, y, text: msg, color: "#ffd24e", born: this.elapsed, life: 1.6, big: true });
+    this.spawnConfetti(SHOOTER_X, y);
+    playCombo(idx);
   }
 
   private addRow(): void {
@@ -335,9 +503,15 @@ export class Game {
     return colors.size > 0 ? [...colors] : levelColors(this.levelConfig);
   }
 
+  private rollNextValue(): string {
+    const special = rollSpecial(this.levelConfig);
+    if (special) return special;
+    return randomFrom(this.boardColors());
+  }
+
   private refillBubbles(): void {
-    this.currentColor = this.nextColor;
-    this.nextColor = randomFrom(this.boardColors());
+    this.currentValue = this.nextValue;
+    this.nextValue = this.rollNextValue();
   }
 
   private addScore(points: number): void {
@@ -366,6 +540,89 @@ export class Game {
       }
     }
     this.dangerNear = lowest + BUBBLE_RADIUS >= DANGER_Y - WARNING_MARGIN;
+  }
+
+  private spawnPopParticles(x: number, y: number, color: string, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 60 + Math.random() * 160;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 40,
+        life: 0.4 + Math.random() * 0.4,
+        maxLife: 0.8,
+        size: 2 + Math.random() * 3,
+        color,
+        gravity: 500,
+      });
+    }
+  }
+
+  private spawnFreezeParticles(x: number, y: number): void {
+    for (let i = 0; i < 26; i++) {
+      const angle = (i / 26) * Math.PI * 2;
+      const speed = 120 + Math.random() * 140;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.5 + Math.random() * 0.3,
+        maxLife: 0.8,
+        size: 2 + Math.random() * 2,
+        color: "#7fd4ff",
+        gravity: 60,
+      });
+    }
+  }
+
+  private spawnConfetti(x: number, y: number): void {
+    const colors = ["#ffd24e", "#ff5f6d", "#3ddc9b", "#42a5ff", "#ff5fb3"];
+    for (let i = 0; i < 18; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 120 + Math.random() * 220;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 60,
+        life: 0.7 + Math.random() * 0.5,
+        maxLife: 1.2,
+        size: 2 + Math.random() * 3,
+        color: randomFrom(colors),
+        gravity: 420,
+      });
+    }
+  }
+
+  /** Spawn a burst of celebration particles (used on victory). */
+  spawnVictoryConfetti(): void {
+    for (let i = 0; i < 60; i++) {
+      this.particles.push({
+        x: Math.random() * GAME_WIDTH,
+        y: Math.random() * GAME_HEIGHT * 0.5,
+        vx: (Math.random() - 0.5) * 160,
+        vy: -Math.random() * 220,
+        life: 1.2 + Math.random() * 1.2,
+        maxLife: 2.4,
+        size: 2 + Math.random() * 4,
+        color: randomFrom(["#ffd24e", "#ff5f6d", "#3ddc9b", "#42a5ff", "#ff5fb3", "#ffffff"]),
+        gravity: 220,
+      });
+    }
+  }
+
+  // ---- Test-only helpers (used by the Playwright test bridge; not part of gameplay) ----
+  testResolveAt(row: number, col: number, value: string): void {
+    this.grid.set(gridKey(row, col), value);
+    this.resolvePlacement(row, col, value);
+  }
+
+  testCompleteLevel(): void {
+    this.grid = new Map();
+    this.checkVictory();
   }
 
   private recomputeTrajectory(): void {
@@ -398,9 +655,7 @@ export class Game {
       for (const key of this.grid.keys()) {
         const { row, col } = parseKey(key);
         const c = cellCenter(row, col, this.boardOffset);
-        const dx = c.x - px;
-        const dy = c.y - py;
-        if (dx * dx + dy * dy < (2 * BUBBLE_RADIUS) ** 2) {
+        if (dist2(c.x, c.y, px, py) < (2 * BUBBLE_RADIUS) ** 2) {
           hit = true;
           break;
         }
