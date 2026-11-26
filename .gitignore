@@ -5,6 +5,11 @@ node_modules/
 dist/
 dist-ssr/
 
+# Playwright artifacts
+test-results/
+playwright-report/
+pw_out.txt
+
 # Logs
 logs/
 *.log
