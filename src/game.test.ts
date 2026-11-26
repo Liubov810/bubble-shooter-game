@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { GAME_WIDTH } from "./config";
+import { BUBBLE_COLORS, GAME_WIDTH } from "./config";
 import { Game } from "./game";
+import { colorsOnBoard } from "./grid";
 import { getLevelConfig } from "./levels";
 
 const FRAME = 1 / 60;
@@ -105,6 +106,12 @@ describe("level movement", () => {
     expect(game.boardOffset).toBeGreaterThan(0);
 
     const sizeBefore = game.grid.size;
+    // Use a color absent from the board so the shot cannot form a match and
+    // shrink the grid; this keeps the assertion deterministic.
+    const used = colorsOnBoard(game.grid);
+    const safeColor = BUBBLE_COLORS.find((c) => !used.has(c))!;
+    game.currentValue = safeColor;
+    game.nextValue = safeColor;
     game.setAim(GAME_WIDTH / 2, 10);
     game.shoot();
     let guard = 0;
