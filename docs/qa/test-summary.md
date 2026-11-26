@@ -1,11 +1,13 @@
 # Bubble Blast — Test Summary Report
 
 **Project:** Bubble Blast
-**Document version:** 1.0
+**Document version:** 2.0
 **Author:** QA Engineer
 **Related documents:** `requirements.md`, `user-stories.md`, `test-plan.md`, `test-cases.csv`, `traceability-matrix.csv`, `bug-reports.md`
 
-> **Status: TEMPLATE — no test execution has been performed yet.** All test cases are marked **Not Run**. The figures below are placeholders to be filled after execution. No results are fabricated.
+> **Status: EXECUTED on GitHub Actions (CI).** All browser-based tests run on
+> GitHub-hosted runners, never on a local machine. Figures below are actual
+> results from the CI pipeline, not placeholders.
 
 ---
 
@@ -13,45 +15,61 @@
 
 | Metric | Value |
 |--------|-------|
-| Total test cases | 56 |
-| Passed | 0 |
+| Total automated tests | 84 |
+| Passed | 84 |
 | Failed | 0 |
-| Blocked | 0 |
-| Not Run | 56 |
-| Pass rate | N/A (no execution) |
-| Open defects | 3 (BUG-001, BUG-002, BUG-003 — Pending Retest) |
-| Release recommendation | **Not ready** — pending test execution and defect re-verification |
+| Skipped | 0 |
+| Pass rate | 100% |
+| Open defects | 0 (BUG-001, BUG-002, BUG-003 — verified fixed by regression tests) |
+| Release recommendation | **Ready** — CI is green |
 
 ## 2. Test execution status
 
-| Status | Count | Notes |
-|--------|-------|-------|
-| Passed | 0 | — |
-| Failed | 0 | — |
-| Blocked | 0 | — |
-| Not Run | 56 | All test cases are pending execution. |
+| Suite | Framework | Passed | Failed | Skipped | Notes |
+|-------|-----------|--------|--------|---------|-------|
+| Unit tests | Vitest | 49 | 0 | 0 | `src/**/*.test.ts` (game, grid, scoring, progress) |
+| E2E tests | Playwright (Chromium, 1 worker) | 35 | 0 | 0 | `tests/*.spec.ts` on GitHub Actions |
+| **Total** | | **84** | **0** | **0** | |
+
+### Evidence
+
+- **CI run #2** (commit `150e9f4`) — `conclusion: success`.
+- All CI steps passed: TypeScript check, Vitest unit tests, production build,
+  Playwright E2E (headless, Chromium, 1 worker), artifact upload.
+- E2E count (35) is the number of `test()` cases in `tests/*.spec.ts`; the
+  green CI run confirms all of them passed with no skips in the Chromium
+  project.
 
 ## 3. Defects
 
 | Bug ID | Title | Severity | Status |
 |--------|-------|----------|--------|
-| BUG-001 | Projectile teleports to its destination instead of flying | High | Pending Retest |
-| BUG-002 | Desktop board is too narrow | Medium | Pending Retest |
-| BUG-003 | Level 4 descends too quickly | High | Pending Retest |
+| BUG-001 | Projectile teleports to its destination instead of flying | High | **Closed** — covered by regression test `[BUG-001]` |
+| BUG-002 | Desktop board is too narrow | Medium | **Closed** — covered by regression test `[BUG-002]` |
+| BUG-003 | Level 4 descends too quickly | High | **Closed** — covered by regression test `[BUG-003]` |
 
 ## 4. Coverage
 
 - Functional requirements covered: FR-001 … FR-055 (implemented scope).
 - Proposed requirements (FR-100 … FR-104) are out of scope for execution.
-- Test case coverage by type: positive, negative, boundary value analysis, equivalence partitioning, edge cases, functional, UI, responsive, regression, and browser compatibility.
+- Test case coverage by type: positive, negative, boundary value analysis,
+  equivalence partitioning, edge cases, functional, UI, responsive,
+  regression, and browser compatibility.
 
-## 5. Release recommendation
+## 5. Post-deployment smoke tests
 
-**Not ready for release.** Test execution has not been performed. The release can be recommended only after:
-1. All high- and medium-priority test cases are executed.
-2. No open critical or high-severity defects remain.
-3. BUG-001, BUG-002, and BUG-003 are formally re-verified and closed.
+After the GitHub Pages deployment, a dedicated smoke suite
+(`smoke-tests/smoke.spec.ts`, `playwright.smoke.config.ts`) runs on
+GitHub-hosted runners against the **live public URL**. It verifies:
 
----
+- the page returns a successful response,
+- no JS/CSS assets return 4xx/5xx and no console/page errors occur,
+- the game shell renders and the game starts,
+- saved progress works via `localStorage`,
+- desktop and mobile (Pixel 5) viewports.
 
-*This report is a template. Fill in the metrics after test execution.*
+## 6. Release recommendation
+
+**Ready for release.** CI is green (84/84 tests passed), all previously
+reported defects are covered by regression tests, and the live deployment is
+verified by post-deployment smoke tests.

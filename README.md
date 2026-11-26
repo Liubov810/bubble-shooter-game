@@ -2,7 +2,10 @@
 
 A classic Bubble Shooter game built with **TypeScript**, **HTML**, **CSS** and **Vite**, rendered on a `<canvas>` element. Fully automated browser tests run on **GitHub Actions** (CI) so nothing executes on a local machine.
 
+**🔗 Live demo:** <https://Liubov810.github.io/bubble-shooter-game/>
+
 ![CI](https://github.com/Liubov810/bubble-shooter-game/actions/workflows/ci.yml/badge.svg)
+![Deploy](https://github.com/Liubov810/bubble-shooter-game/actions/workflows/deploy.yml/badge.svg)
 
 ## ✨ Implemented features
 
@@ -105,6 +108,21 @@ Each spec uses a shared fixture (`tests/fixtures.ts`) that loads the app,
 installs the bridge and waits until it is ready. Helpers in `tests/helpers.ts`
 provide deterministic stepping of the game clock and idle-survival measurement.
 
+## 🚀 Deployment
+
+The game is deployed to **GitHub Pages** by the `Deploy to GitHub Pages`
+workflow (`.github/workflows/deploy.yml`). It runs automatically **after the
+CI workflow succeeds** for `main`, or can be triggered manually via
+**Actions → Deploy to GitHub Pages → Run workflow**.
+
+- The `base` path is set to `./` (relative), so all JS/CSS assets load
+  correctly under the `/bubble-shooter-game/` project path.
+- Deployment uses the official GitHub Pages actions
+  (`configure-pages`, `upload-pages-artifact`, `deploy-pages`).
+- After deployment, a **post-deployment smoke suite** runs against the live
+  URL to verify assets, console errors, game startup and `localStorage`.
+- Live URL: <https://Liubov810.github.io/bubble-shooter-game/>
+
 ## 🚀 Getting started
 
 ### Prerequisites
@@ -152,10 +170,10 @@ npm run preview
 - Unit tests (Vitest) and E2E tests (Playwright)
 - CI pipeline on GitHub Actions
 - QA documentation suite
+- GitHub Pages deployment with post-deployment smoke tests
 
 ### 🔜 Planned
 
-- GitHub Pages deployment (pending after CI is verified)
 - Extra power-ups / new special bubble types
 - Additional level themes and visual variants
 - Local leaderboard refinement
