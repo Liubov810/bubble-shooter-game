@@ -45,7 +45,7 @@ test.describe("Live GitHub Pages site", () => {
     expect(response?.ok()).toBe(true);
 
     // Game shell renders.
-    await expect(page).toHaveTitle("Bubble Blast");
+    await expect(page).toHaveTitle("Bubble Blast — Play Online!");
     await expect(page.locator("#game-canvas")).toBeVisible();
     await expect(page.locator("#btn-start")).toBeVisible();
 
